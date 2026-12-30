@@ -1,0 +1,9 @@
+# Caddy terminates HTTPS (free automatic certificates) and forwards everything to the Next.js container.
+# Only ports 80/443 are published. The backend and database are never reachable from the internet.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 30MB
+	}
+	reverse_proxy frontend:3000
+}

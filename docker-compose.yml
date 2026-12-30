@@ -1,0 +1,53 @@
+# Production-style stack: Caddy (HTTPS) -> Next.js -> FastAPI -> PostgreSQL, one private network.
+# NOT RUN in the build environment (no Docker there). The app itself was tested against PostgreSQL 16. See README section 9.
+# Copy infrastructure/compose.env.example to ./.env and fill it in first.
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: glam
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}"
+      POSTGRES_DB: glamvision
+    volumes: [pgdata:/var/lib/postgresql/data]
+    networks: [internal]            # no published ports: not reachable from outside
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    environment:
+      ENV: production
+      SECRET_KEY: "${SECRET_KEY:?set SECRET_KEY}"
+      ENCRYPTION_KEYS: "${ENCRYPTION_KEYS:?set ENCRYPTION_KEYS}"
+      DATABASE_URL: "postgresql+psycopg2://glam:${POSTGRES_PASSWORD}@db:5432/glamvision"
+      STORAGE_DIR: /data/private_storage
+      FRONTEND_URL: "${FRONTEND_URL:?set FRONTEND_URL, e.g. https://glam.example.com}"
+      FORWARDED_ALLOW_IPS: "172.28.0.0/16"      # trust X-Forwarded-For only from this private network
+      VTON_SERVICE_URL: "${VTON_SERVICE_URL:-}"
+      VTON_SERVICE_TOKEN: "${VTON_SERVICE_TOKEN:-}"
+      GARMENT_EXTRACT_URL: "${GARMENT_EXTRACT_URL:-}"
+    volumes: [storage:/data]
+    depends_on: [db]
+    networks: [internal]            # no published ports
+  frontend:
+    build:
+      context: ./frontend
+      args:
+        BACKEND_INTERNAL_URL: http://backend:8000   # baked in at build time (Next.js rewrites); never sent to browsers
+    restart: unless-stopped
+    depends_on: [backend]
+    networks: [internal]
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment:
+      DOMAIN: "${DOMAIN:?set DOMAIN, e.g. glam.example.com}"
+    volumes:
+      - ./infrastructure/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+    depends_on: [frontend]
+    networks: [internal]
+networks:
+  internal:
+    ipam: { config: [{ subnet: 172.28.0.0/16 }] }
+volumes: { pgdata: {}, storage: {}, caddy_data: {} }
